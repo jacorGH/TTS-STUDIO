@@ -72,7 +72,8 @@ function parseBatch(){
       if(!text.trim())throw new Error(`Entry ${index+1} has no text.`);
       if(text.length>4096)throw new Error(`Entry ${index+1} exceeds 4,096 characters.`);
       seen.add(id);
-      const lang=String(item.lang??window.ttsBatchLang??"en").toLowerCase();
+      // Scripture goes with its Bible's language (s-RV1909-… is Spanish; s-WEB/KJV/ASV-… English), whatever batch was open before
+      const bib=/^s-([A-Za-z0-9]+)-/.exec(id), lang=String(item.lang??(bib?(/^RV/i.test(bib[1])?"es":"en"):null)??window.ttsBatchLang??"en").toLowerCase();
       return Object.assign({id,voice,text,lang},item.kind?{kind:item.kind}:{},item.speaker?{speaker:item.speaker}:{});
     });
     renderBatch();

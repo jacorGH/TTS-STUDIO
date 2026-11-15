@@ -66,3 +66,7 @@ details.fold>summary{cursor:pointer;padding:10px 2px;font-weight:600;list-style-
 .filter-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:6px 0 10px}
 .filter-row input[type=search]{flex:1;min-width:12rem;border:1px solid var(--line);border-radius:12px;background:#111722;color:var(--text);padding:10px;font-size:14px}
 .project-actions{flex-wrap:wrap;justify-content:flex-start;gap:14px}
+.cut-list{margin-top:10px;font-size:14px}
+.cut-list summary{cursor:pointer;color:#b45309;font-weight:600}
+.cut-list ul{list-style:none;padding:0;margin:8px 0}
+.cut-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid rgba(127,127,127,.2);font-family:ui-monospace,monospace;font-size:13px}

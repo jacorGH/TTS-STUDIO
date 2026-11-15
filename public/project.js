@@ -250,6 +250,66 @@
     }
     throw new Error('The server did not respond after several tries.');
   }
+  // ---------- is a take complete? ----------
+  // gpt-4o-mini-tts now and then leaves off the end of a line ("I counted his fingers" simply isn't there). A complete
+  // take lasts about as long as its text: with the pauses taken out, The Way's recordings run near these many characters
+  // a second (measured on 1,450 of them). A take far faster than that is missing words, so it is recorded again, up
+  // to three takes, and the longest is kept. Lines that still sound short are listed for you to listen to.
+  const CPS = { en: { N: 16.2, M: 19.1, F: 19.6, W: 17.9, S: 16.2 }, es: { N: 14.8, M: 16.6, F: 17.0, W: 16.3, S: 14.8 } };
+  const LS_CUT = 'tts_maybe_cut';
+  async function speechSeconds(blob) {
+    const buf = await blob.arrayBuffer();
+    let ab;
+    try { ab = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(buf.slice(0)); }
+    catch (e) { const AC = window.AudioContext || window.webkitAudioContext; const ctx = new AC(); ab = await new Promise((r, j) => ctx.decodeAudioData(buf.slice(0), r, j)); if (ctx.close) ctx.close(); }
+    const d = ab.getChannelData(0), win = Math.max(1, Math.round(ab.sampleRate * 0.02)), thr = Math.pow(10, -38 / 20), minGap = 9;
+    let voiced = 0, gap = 0, started = false;
+    for (let i = 0; i + win <= d.length; i += win) {
+      let sum = 0; for (let k = i; k < i + win; k++) sum += d[k] * d[k];
+      if (Math.sqrt(sum / win) >= thr) { if (started && gap < minGap) voiced += gap; gap = 0; voiced++; started = true; }
+      else gap++;
+    }
+    return voiced * 0.02;   // seconds of speech: pauses of 0.18 s or more left out, short ones counted
+  }
+  async function checkTake(blob, item, lang) {
+    const text = String(item.text || '');
+    if (text.length < 40 || item.kind === 'scripture') return { ok: true, speech: 0 };
+    let sec = 0; try { sec = await speechSeconds(blob); } catch (e) { return { ok: true, speech: 0 }; }
+    if (!sec) return { ok: true, speech: 0 };
+    const mult = Number(localStorage.getItem('tts_speed') || 1) || 1;
+    const base = ((CPS[lang] || CPS.en)[roleOf(item)] || 16) * mult;
+    return { ok: text.length / sec <= base * 1.2, speech: sec };
+  }
+  async function speakComplete(item, lang, where) {
+    let best = null;
+    for (let take = 1; take <= 3; take++) {
+      const blob = await speak(item);
+      const c = await checkTake(blob, item, lang);
+      if (c.ok) { const cut = getSet(LS_CUT); if (cut.delete(keyOf(lang, item.id))) putSet(LS_CUT, cut); return blob; }
+      if (!best || c.speech > best.speech) best = { blob, speech: c.speech };
+      if (take < 3) { el('projectProgress').textContent = where + ': that take sounded cut short, recording it again (take ' + (take + 1) + ' of 3)'; await wait(P.pace); }
+    }
+    const cut = getSet(LS_CUT); cut.add(keyOf(lang, item.id)); putSet(LS_CUT, cut);
+    showCutList();
+    return best.blob;
+  }
+  // the lines that still sounded short after three takes: listen, and re-record any that really are cut
+  async function showCutList() {
+    let box = el('cutList');
+    if (!box) { box = document.createElement('div'); box.id = 'cutList'; box.className = 'cut-list'; el('projectProgress').parentNode.after(box); }
+    const keys = [...getSet(LS_CUT)];
+    if (!keys.length) { box.innerHTML = ''; return; }
+    box.innerHTML = '<details><summary>' + keys.length + ' recording' + (keys.length > 1 ? 's' : '') + ' may still be cut short. Listen to check.</summary><ul></ul><button class="secondary-button" type="button" id="cutClear">Clear this list</button></details>';
+    const ul = box.querySelector('ul');
+    for (const k of keys) {
+      const li = document.createElement('li');
+      li.textContent = k + ' ';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'secondary-button'; b.textContent = 'Play';
+      b.onclick = async () => { const blob = await dbGet(k); if (blob instanceof Blob) { const a = new Audio(URL.createObjectURL(blob)); a.play(); } else showToast('Not on this device anymore.'); };
+      li.appendChild(b); ul.appendChild(li);
+    }
+    el('cutClear').onclick = () => { putSet(LS_CUT, new Set()); showCutList(); };
+  }
   async function runAll(only) {
     if (!P.rows.length || P.running) return;
     const rows = Array.isArray(only) ? only : P.rows;
@@ -269,7 +329,7 @@
             if ((await dbGet(key)) instanceof Blob) continue;
             if (skipLive && !getSet(LS_REDO).has(key) && (await isLive(lang, item.id))) continue;
             el('projectProgress').textContent = row.title + ' · ' + NAMES[lang] + ' · line ' + (i + 1) + ' of ' + list.length;
-            const blob = await speak(item);
+            const blob = await speakComplete(item, lang, row.title + ' · ' + NAMES[lang] + ' · line ' + (i + 1));
             await dbPut(key, blob);
             const rd = getSet(LS_REDO); if (rd.delete(key)) putSet(LS_REDO, rd);
             part.done++; renderRow(row); summarize();
@@ -436,4 +496,5 @@
   el('projectReset').addEventListener('click', resetExported);
   el('redoButton').addEventListener('click', redoName);
   if (el('indexUrl').value) loadIndex();
+  showCutList();
 })();
