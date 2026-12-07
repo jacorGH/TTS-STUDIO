@@ -165,6 +165,13 @@
       <label class="field-label" for="providerSelect">Voice engine</label>
       <select id="providerSelect" class="engine-select"><option value="">Project’s choice</option></select>
       <p class="help-text" id="providerNote">Test the connection to see the engines your server has.</p>
+      <details class="fold try-fold"><summary>Try voices</summary>
+        <p class="help-text" id="tryNote"></p>
+        <div class="try-row"><select id="tryVoice" class="engine-select"></select></div>
+        <div class="try-row"><select id="tryLang" class="engine-select try-lang"><option value="es">Español</option><option value="it">Italiano</option><option value="en">English</option></select><button class="primary-button" type="button" id="tryPlay">▶ Play</button></div>
+        <input id="tryText" type="text" placeholder="Un día de otoño, visité a mi amigo Sherlock Holmes en su casa de Baker Street." autocorrect="off">
+        <p class="help-text">Plays a sentence in the chosen voice with the engine above. To use a voice, put its name in the project's voices.json.</p>
+      </details>
       <p class="help-text spend-note"></p>
       <p class="help-text">Your API keys stay on the backend. This app stores only the backend URL, its access code and your engine choice in this browser.</p>
       <div class="modal-actions"><button class="secondary-button" id="settingsCancel">Cancel</button><button class="primary-button" id="saveSettings">Save settings</button></div>

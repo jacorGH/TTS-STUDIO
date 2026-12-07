@@ -1,5 +1,5 @@
 const DEFAULT_API_BASE = "";
-const CAST_ROLES = {N:"Narrator",W:"Woman narrator",S:"Scripture",M:"Man",F:"Woman"};
+const CAST_ROLES = {N:"Narrator",W:"Woman narrator",S:"Scripture",M:"Man",F:"Woman",NW:"Narrator (woman)",SW:"Scripture (woman)",WM:"Practice (man)"};
 // the role, and the voice this line will actually use (from the game's voices.json once an index is loaded)
 const CAST_LABELS = new Proxy({}, {get:(_, tag)=>CAST_ROLES[tag]||String(tag)});
 function castLabel(item){const v=typeof window.ttsVoiceFor==="function"?window.ttsVoiceFor(item).openaiVoice:"";return (CAST_ROLES[item.voice]||item.voice)+(v?" · "+v:"");}
@@ -55,7 +55,7 @@ function renderEngines(){
   sel.innerHTML=`<option value="">Project’s choice${def?" (else "+safeText(def.label)+")":""}</option>`+ENGINES.map(e=>`<option value="${safeText(e.id)}"${e.ready?"":" disabled"}>${safeText(e.label)}${e.ready?"":" · not set up"}</option>`).join("");
   sel.value=ENGINES.some(e=>e.id===cur&&e.ready)?cur:"";
   const show=()=>{const e=engineInfo(sel.value)||def;$("providerNote").textContent=e?`${e.model}: ${e.note||""}`:"Test the connection to see the engines your server has.";};
-  sel.onchange=show;show();
+  sel.onchange=()=>{show();renderTryVoices();};show();renderTryVoices();
 }
 // The request for one line: its text and language, the role's voice and speed, its direction, and the engine.
 function speechBody(item){
@@ -109,6 +109,37 @@ function wordMatch(said,text){
   let prev=Array.from({length:b.length+1},(_,j)=>j);
   for(let i=1;i<=a.length;i++){const cur=[i];for(let j=1;j<=b.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=cur;}
   return Math.max(0,1-prev[b.length]/a.length);
+}
+
+/* ---------- Try voices: hear one sentence in any voice of the chosen engine ---------- */
+const GOOGLE_VOICE_INFO={Achernar:"woman · soft",Aoede:"woman · breezy",Autonoe:"woman · bright",Callirrhoe:"woman · easy-going",Despina:"woman · smooth",Erinome:"woman · clear",Gacrux:"woman · mature",Kore:"woman · firm",Laomedeia:"woman · upbeat",Leda:"woman · youthful",Pulcherrima:"woman · forward",Sulafat:"woman · warm",Vindemiatrix:"woman · gentle",Zephyr:"woman · bright",Achird:"man · friendly",Algenib:"man · gravelly",Algieba:"man · smooth",Alnilam:"man · firm",Charon:"man · informative",Enceladus:"man · breathy",Fenrir:"man · excitable",Iapetus:"man · clear",Orus:"man · firm",Puck:"man · upbeat",Rasalgethi:"man · informative",Sadachbia:"man · lively",Sadaltager:"man · knowledgeable",Schedar:"man · even",Umbriel:"man · easy-going",Zubenelgenubi:"man · casual"};
+const TRY_TEXT={es:"Un día de otoño, visité a mi amigo Sherlock Holmes en su casa de Baker Street.",it:"Buongiorno! Come stai? Io sto bene, grazie.",en:"One autumn day, I visited my friend Sherlock Holmes at his home on Baker Street."};
+function tryEngine(){return ($("providerSelect")&&$("providerSelect").value)||(typeof window.ttsProjectEngine==="function"&&window.ttsProjectEngine())||SERVER_ENGINE;}
+function renderTryVoices(){
+  const sel=$("tryVoice");if(!sel)return;
+  const e=engineInfo(tryEngine());const list=e&&e.ready?e.voices||[]:[];
+  const keep=sel.value;
+  const google=e&&(e.id==="google"||e.id==="gemini");
+  const rank=v=>/^woman/.test(GOOGLE_VOICE_INFO[v]||"")?0:1;
+  const sorted=google?[...list].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b)):list;
+  sel.innerHTML=sorted.map(v=>`<option value="${safeText(v)}">${safeText(v)}${google&&GOOGLE_VOICE_INFO[v]?" ("+GOOGLE_VOICE_INFO[v]+")":""}</option>`).join("")||'<option value="">Test the connection first</option>';
+  if(list.includes(keep))sel.value=keep;
+  $("tryNote").textContent=e?`${e.label}${e.id==="google"?" · samples come out of the free monthly characters":""}`:"";
+}
+async function tryVoice(){
+  const eng=tryEngine(),voice=$("tryVoice").value,lang=$("tryLang").value;
+  if(!voice){showToast("Test the connection first.");return;}
+  const text=$("tryText").value.trim()||TRY_TEXT[lang];
+  const body={id:"try-"+voice,voice:"N",text:text.slice(0,500),lang,provider:eng};
+  if(/^openai/.test(eng))body.openaiVoice=voice;else body.providerVoice=voice;
+  const btn=$("tryPlay");btn.disabled=true;btn.textContent="…";
+  try{
+    const r=await fetch(settings().base+"/api/speech",{method:"POST",headers:{...headers(),"Content-Type":"application/json"},body:JSON.stringify(body)});
+    if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||("HTTP "+r.status));}
+    noteSpend(r);
+    const a=new Audio(URL.createObjectURL(await r.blob()));await a.play();
+  }catch(e){showToast(e.message);}
+  finally{btn.disabled=false;btn.textContent="▶ Play";}
 }
 
 async function testConnection(showMessage=true){
@@ -251,6 +282,7 @@ $("settingsOpen").addEventListener("click",openSettings);
 $("settingsClose").addEventListener("click",()=>$("settingsModal").hidden=true);
 $("settingsCancel").addEventListener("click",()=>$("settingsModal").hidden=true);
 $("saveSettings").addEventListener("click",saveSettings);
+if($("tryPlay")){$("tryPlay").addEventListener("click",tryVoice);$("tryLang").addEventListener("change",()=>{$("tryText").placeholder=TRY_TEXT[$("tryLang").value];});}
 $("testConnection").addEventListener("click",()=>{localStorage.setItem("tts_api_base",normalizeBase($("apiBase").value.trim()));localStorage.setItem("tts_access_code",$("accessCode").value);testConnection(true);});
 $("chooseFile").addEventListener("click",()=>$("fileInput").click());
 $("fileInput").addEventListener("change",async e=>{const f=e.target.files?.[0];if(!f)return;try{$("jsonInput").value=await f.text();window.ttsBatchName=f.name.replace(/\.json$/i,"");parseBatch();}catch{showToast("Could not read that file.");}e.target.value="";});

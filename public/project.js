@@ -142,6 +142,7 @@
     return [feel, g.style, kind].filter(Boolean).join(' ').slice(0, 600);
   }
   // The engine: Settings → Voice engine, else the project's voices.json ("provider"), else the server's default.
+  window.ttsProjectEngine = () => { for (const l of Object.keys(P.L)) { const c = P.L[l].cast; if (c && c.provider) return c.provider; } return ''; };
   window.ttsVoiceFor = function (item) {
     const L = P.L[langOf(item)] || P.L.en || {};
     const g = L.cast && L.cast.cast && (L.cast.cast[roleOf(item)] || L.cast.cast.N);
@@ -380,7 +381,7 @@
       if (response.ok) {
         noteSpend(response);
         const said = response.headers.get('X-TTS-Transcript');
-        return { blob: await response.blob(), transcript: said ? decodeURIComponent(said) : '' };
+        return { blob: await response.blob(), transcript: said ? decodeURIComponent(said) : '', provider: response.headers.get('X-TTS-Provider') || '' };
       }
       const d = await response.json().catch(() => ({}));
       const msg = String(d.detail || d.error || '');
@@ -430,8 +431,10 @@
   async function speakComplete(item, lang, where) {
     let best = null;
     for (let take = 1; take <= 3; take++) {
-      const { blob, transcript } = await speak(item);
-      const c = await checkTake(blob, item, lang);
+      const { blob, transcript, provider } = await speak(item);
+      // Google's Chirp voices don't drop words (that was a gpt-4o-mini-tts habit) and speak faster than the timing
+      // below was measured on, so their takes aren't timed.
+      const c = provider === 'google' ? { ok: true, speech: 0 } : await checkTake(blob, item, lang);
       const match = transcript ? wordMatch(transcript, item.text) : 1;
       if (c.ok && match >= 0.9) { const cut = getSet(LS_CUT); if (cut.delete(keyOf(lang, item.id))) putSet(LS_CUT, cut); return ensureMp3(blob); }
       const rank = match * 1000 + c.speech;
