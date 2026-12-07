@@ -74,3 +74,6 @@ details.fold>summary{cursor:pointer;padding:10px 2px;font-weight:600;list-style-
 .awake-note{margin:8px 0 0;padding:8px 10px;border-radius:10px;font-size:13px;line-height:1.4;background:rgba(80,160,110,.12);color:inherit}
 .awake-note.warn{background:rgba(220,150,40,.15)}
 .awake-note[hidden]{display:none}
+
+.engine-select{width:100%;border:1px solid var(--line);border-radius:12px;background:#111722;color:var(--text);padding:12px;font-size:14px;margin-bottom:4px}
+.spend-note:empty{display:none}

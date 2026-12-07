@@ -8,12 +8,22 @@ services:
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
-        value: 20
-      - key: OPENAI_API_KEY
-        sync: false
+        value: 22
       - key: APP_ACCESS_CODE
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      # Add the key for each voice engine you want; leave the others out.
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GOOGLE_TTS_API_KEY
+        sync: false
+      # Optional: openai, openai-realtime, gemini or google. Used when the app doesn't ask for one.
+      - key: TTS_PROVIDER
+        sync: false
       - key: TTS_MODEL
-        value: gpt-4o-mini-tts
+        value: gpt-4o-mini-tts-2025-12-15
+      - key: GEMINI_TTS_MODEL
+        value: gemini-3.8-flash-lite-tts

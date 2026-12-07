@@ -31,7 +31,7 @@
 
     <main>
       <section class="hero">
-        <div class="eyebrow">OPENAI TEXT TO SPEECH</div>
+        <div class="eyebrow">TEXT TO SPEECH · OPENAI · GEMINI · GOOGLE</div>
         <h1>Give your game<br><span>a voice.</span></h1>
         <p>Import your dialogue JSON, assign voice profiles, generate MP3s and export them by ID.</p>
         <div class="hero-pills"><span>Whole-project queue</span><span>JSON import</span><span>Batch generation</span><span>MP3 export</span></div>
@@ -54,12 +54,12 @@
           <button class="text-button" id="projectReset">Reset exports</button>
         </div>
         <label class="field-label" for="indexUrl">Dub index address</label>
-        <input id="indexUrl" type="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://YOU.github.io/the-way/dub/en/index.json (Spanish loads with it)">
+        <input id="indexUrl" type="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://YOU.github.io/the-way/dub/en/index.json or …/luxvox/dub/es/index.json">
         <div class="source-footer">
           <span id="projectStatus">Load an index to see every batch.</span>
           <button class="primary-button" id="projectLoad">Load index</button>
         </div>
-        <div class="check-row lang-row"><span>Languages:</span><label><input type="checkbox" id="lang_en" checked> English</label><label><input type="checkbox" id="lang_es" checked> Español</label></div>
+        <div class="check-row lang-row"><span>Languages:</span><label><input type="checkbox" id="lang_en" checked> English</label><label><input type="checkbox" id="lang_es" checked> Español</label><label><input type="checkbox" id="lang_it" checked> Italiano</label></div>
         <label class="check-row"><input type="checkbox" id="skipLive" checked> Skip lines already published on the game site</label>
         <div class="check-row lang-row"><label><input type="checkbox" id="shrinkOn" checked> Make exported files smaller</label>
           <select id="shrinkKbps"><option value="48">48 kbps (about 70% smaller)</option><option value="56">56 kbps</option><option value="64">64 kbps (fuller)</option></select></div>
@@ -79,6 +79,7 @@
           <button class="secondary-button" id="projectCheck" title="Ask the game which lines have no recording">Check the game</button>
         </div>
         <div class="progress-meta"><span id="projectProgress">Runs one line at a time and picks up where it left off.</span></div>
+        <div class="progress-meta"><span class="spend-note"></span></div>
         <details class="fold" id="projectFold" open>
           <summary><span id="projectFoldTitle">Batches</span></summary>
           <div class="filter-row"><input id="projectSearch" type="search" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Find a batch, e.g. RV1909 or Capernaum"><label class="check-row"><input type="checkbox" id="onlyIncomplete"> Only incomplete</label></div>
@@ -133,6 +134,7 @@
         </div>
         <div class="progress-track"><div id="progressBar"></div></div>
         <div class="progress-meta"><span id="progressLabel">Ready when you are</span><span id="progressPercent">0%</span></div>
+        <div class="progress-meta"><span class="spend-note"></span></div>
         <div class="action-row">
           <button class="primary-button grow" id="generateButton" disabled>Generate audio</button>
           <button class="secondary-button" id="stopButton" disabled>Stop</button>
@@ -147,7 +149,7 @@
       </section>
 
       <footer>
-        <span>Private API key · Secure backend · MP3 output</span>
+        <span>Private API keys · Secure backend · MP3 output</span>
         <span>Built for game creators</span>
       </footer>
     </main>
@@ -160,7 +162,11 @@
       <input id="apiBase" type="url" placeholder="https://your-service.onrender.com" autocapitalize="off">
       <label class="field-label" for="accessCode">Private access code</label>
       <input id="accessCode" type="password" placeholder="Your Render APP_ACCESS_CODE" autocomplete="off">
-      <p class="help-text">Your OpenAI API key stays on the backend. This app stores only the backend URL and its access code in this browser.</p>
+      <label class="field-label" for="providerSelect">Voice engine</label>
+      <select id="providerSelect" class="engine-select"><option value="">Project’s choice</option></select>
+      <p class="help-text" id="providerNote">Test the connection to see the engines your server has.</p>
+      <p class="help-text spend-note"></p>
+      <p class="help-text">Your API keys stay on the backend. This app stores only the backend URL, its access code and your engine choice in this browser.</p>
       <div class="modal-actions"><button class="secondary-button" id="settingsCancel">Cancel</button><button class="primary-button" id="saveSettings">Save settings</button></div>
       <button class="text-button full-width" id="testConnection">Test connection</button>
       <div id="settingsMessage" class="settings-message"></div>

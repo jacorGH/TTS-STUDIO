@@ -43,6 +43,74 @@ function normalizeBase(base){return base.replace(/\/+$/,"");}
 // English recordings are stored by id (as always); other languages by "<lang>:<id>", so the two never collide.
 function batchKey(item){return item.lang&&item.lang!=="en"?`${item.lang}:${item.id}`:`${item.id}`;}
 
+/* ---------- voice engines, cost tally, MP3 and take checks (also used by project.js) ---------- */
+// The backend can speak with several engines (OpenAI, OpenAI Realtime, Gemini, Google Chirp). Settings → Voice engine
+// picks one for everything; "Project's choice" uses the project's voices.json, else the server's default.
+let ENGINES=[], SERVER_ENGINE="";
+const engineInfo=id=>ENGINES.find(e=>e.id===id)||null;
+function renderEngines(){
+  const sel=$("providerSelect");if(!sel)return;
+  const cur=localStorage.getItem("tts_provider")||"";
+  const def=engineInfo(SERVER_ENGINE);
+  sel.innerHTML=`<option value="">Project’s choice${def?" (else "+safeText(def.label)+")":""}</option>`+ENGINES.map(e=>`<option value="${safeText(e.id)}"${e.ready?"":" disabled"}>${safeText(e.label)}${e.ready?"":" · not set up"}</option>`).join("");
+  sel.value=ENGINES.some(e=>e.id===cur&&e.ready)?cur:"";
+  const show=()=>{const e=engineInfo(sel.value)||def;$("providerNote").textContent=e?`${e.model}: ${e.note||""}`:"Test the connection to see the engines your server has.";};
+  sel.onchange=show;show();
+}
+// The request for one line: its text and language, the role's voice and speed, its direction, and the engine.
+function speechBody(item){
+  const v=typeof window.ttsVoiceFor==="function"?window.ttsVoiceFor(item):{};
+  const ins=typeof window.ttsInstructions==="function"?window.ttsInstructions(item):"";
+  const body=Object.assign({id:item.id,voice:item.voice,text:item.text,lang:item.lang||"en"},v,ins?{instructions:ins}:{});
+  if(!body.provider&&localStorage.getItem("tts_provider"))body.provider=localStorage.getItem("tts_provider");
+  return body;
+}
+// A running tally of what this device has spent this month, from the estimate the server sends with each recording.
+// Google Chirp's first 1,000,000 characters each month are free, so they count as $0.
+const LS_SPEND="tts_spend";
+function spendState(){const m=new Date().toISOString().slice(0,7);let s;try{s=JSON.parse(localStorage.getItem(LS_SPEND)||"{}");}catch{s={};}if(s.month!==m)s={month:m,usd:0,lines:0,googleChars:0,by:{}};return s;}
+function noteSpend(res){
+  const p=res.headers.get("X-TTS-Provider")||"",cost=Number(res.headers.get("X-TTS-Cost"))||0,chars=Number(res.headers.get("X-TTS-Chars"))||0;
+  const s=spendState();let usd=cost;
+  if(p==="google"){const free=1e6,before=s.googleChars;s.googleChars+=chars;usd=(Math.max(0,s.googleChars-free)-Math.max(0,before-free))*30/1e6;}
+  s.usd+=usd;s.lines++;s.by[p]=(s.by[p]||0)+usd;localStorage.setItem(LS_SPEND,JSON.stringify(s));renderSpend();
+}
+function spendText(){const s=spendState();let t=`This month on this device: about $${s.usd.toFixed(2)} for ${s.lines.toLocaleString()} recording${s.lines===1?"":"s"}`;if(s.googleChars)t+=` · Google Chirp ${s.googleChars.toLocaleString()} of 1,000,000 free characters`;return t+".";}
+function renderSpend(){document.querySelectorAll(".spend-note").forEach(e=>e.textContent=spendText());}
+// Gemini and OpenAI Realtime send WAV; recordings are kept and exported as MP3, so they are encoded here with lamejs.
+function loadLameJs(){
+  if(window.lamejs)return Promise.resolve(true);
+  return new Promise(res=>{const s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js";s.onload=()=>res(!!window.lamejs);s.onerror=()=>res(false);document.head.appendChild(s);});
+}
+async function encodeMp3(blob,kbps){
+  const buf=await blob.arrayBuffer();let ab;
+  try{ab=await new OfflineAudioContext(1,1,24000).decodeAudioData(buf.slice(0));}
+  catch(e){const AC=window.AudioContext||window.webkitAudioContext;const ctx=new AC();try{ab=await new Promise((r,j)=>{const q=ctx.decodeAudioData(buf.slice(0),r,j);if(q&&q.catch)q.catch(j);});}finally{if(ctx.close)ctx.close();}}
+  const n=ab.length,x=new Float32Array(n);
+  for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<n;i++)x[i]+=d[i]/ab.numberOfChannels;}
+  const pcm=new Int16Array(n);for(let i=0;i<n;i++){const v=Math.max(-1,Math.min(1,x[i]));pcm[i]=v<0?v*0x8000:v*0x7fff;}
+  const enc=new lamejs.Mp3Encoder(1,ab.sampleRate,kbps),parts=[];
+  for(let i=0;i<n;i+=1152){const o=enc.encodeBuffer(pcm.subarray(i,i+1152));if(o.length)parts.push(new Int8Array(o));}
+  const end=enc.flush();if(end.length)parts.push(new Int8Array(end));
+  return new Blob(parts,{type:"audio/mpeg"});
+}
+async function ensureMp3(blob){
+  if(/mpeg|mp3/i.test(blob.type))return blob;
+  if(!(await loadLameJs()))throw new Error("The MP3 encoder did not load. Check your connection and try again.");
+  const out=await encodeMp3(blob,64);
+  if(!out.size)throw new Error("Could not convert the recording to MP3.");
+  return out;
+}
+// OpenAI Realtime may reword a line now and then. It sends back what it actually said; this compares the words
+// (ignoring case, accents and punctuation) and gives the share that match, 1 = identical.
+function wordsOf(s){return String(s||"").toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").replace(/[^\p{L}\p{N}'’ ]+/gu," ").replace(/[’]/g,"'").split(/\s+/).filter(Boolean);}
+function wordMatch(said,text){
+  const a=wordsOf(text),b=wordsOf(said);if(!a.length)return 1;
+  let prev=Array.from({length:b.length+1},(_,j)=>j);
+  for(let i=1;i<=a.length;i++){const cur=[i];for(let j=1;j<=b.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=cur;}
+  return Math.max(0,1-prev[b.length]/a.length);
+}
+
 async function testConnection(showMessage=true){
   const {base,code}=settings();
   if(!base||!code){setConnection(false,"Set your backend URL and access code in Settings.");if(showMessage)$("settingsMessage").textContent="Enter both values first.";return false;}
@@ -52,8 +120,10 @@ async function testConnection(showMessage=true){
     const response=await fetch(base+"/api/voices",{headers:{"x-app-access-code":code}});
     if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.error||"Access check failed.");}
     const data=await response.json();
-    setConnection(true,`Connected · ${data.model||"TTS model ready"}`);
-    if(showMessage)$("settingsMessage").textContent=`Connected. Model: ${data.model}`;
+    ENGINES=Array.isArray(data.providers)?data.providers:[];SERVER_ENGINE=data.provider||"";renderEngines();
+    const eng=engineInfo(localStorage.getItem("tts_provider")||SERVER_ENGINE);
+    setConnection(true,`Connected · ${eng?eng.label+" ("+eng.model+")":data.model||"TTS model ready"}`);
+    if(showMessage)$("settingsMessage").textContent=`Connected. ${eng?eng.label+": "+eng.model:"Model: "+data.model}`;
     return true;
   }catch(e){setConnection(false,e.message);if(showMessage)$("settingsMessage").textContent=e.message;return false;}
 }
@@ -115,10 +185,11 @@ async function generateBatch(){
     try{
       const response=await fetch(settings().base+"/api/speech",{
         method:"POST",headers:{...headers(),"Content-Type":"application/json"},
-        body:JSON.stringify(Object.assign({id:item.id,voice:item.voice,text:item.text},typeof window.ttsVoiceFor==="function"?window.ttsVoiceFor(item):{},(typeof window.ttsInstructions==="function"&&window.ttsInstructions(item))?{instructions:window.ttsInstructions(item)}:{}))
+        body:JSON.stringify(speechBody(item))
       });
-      if(!response.ok){const detail=await response.json().catch(()=>({}));const m=String(detail.detail||detail.error||`HTTP ${response.status}`);if(/per day|RPD/i.test(m)){const t=/try again in\s*([\dhms.]+)/i.exec(m);throw new Error(`OpenAI’s daily limit is reached. Try again in ${t?t[1]:"a while"}.`);}if(/rate limit/i.test(m))throw new Error("OpenAI’s per-minute limit; wait a minute and retry.");throw new Error(m);}
-      const blob=await response.blob();
+      if(!response.ok){const detail=await response.json().catch(()=>({}));const m=String(detail.detail||detail.error||`HTTP ${response.status}`);if(/per.?day|RPD/i.test(m)){const t=/try again in\s*([\dhms.]+)/i.exec(m);throw new Error(`The daily limit is reached. Try again in ${t?t[1]:"a while"}.`);}if(response.status===429||/rate limit/i.test(m))throw new Error("Per-minute limit reached; wait a minute and retry.");throw new Error(m);}
+      noteSpend(response);
+      const blob=await ensureMp3(await response.blob());
       generated.set(key,blob);
       await dbPut(key,blob);
       done++;renderAudio();setProgress(done,batch.length,`Saved ${item.id}`);
@@ -162,12 +233,13 @@ function clearBatch(){
   $("generateButton").disabled=true;setProgress(0,0,"Ready when you are");updateExportButton();
 }
 function openSettings(){
-  const s=settings();$("apiBase").value=s.base;$("accessCode").value=s.code;$("settingsMessage").textContent="";
+  const s=settings();$("apiBase").value=s.base;$("accessCode").value=s.code;$("settingsMessage").textContent="";renderEngines();renderSpend();
   $("settingsModal").hidden=false;
 }
 function saveSettings(){
   localStorage.setItem("tts_api_base",normalizeBase($("apiBase").value.trim()));
   localStorage.setItem("tts_access_code",$("accessCode").value);
+  if($("providerSelect"))localStorage.setItem("tts_provider",$("providerSelect").value);
   $("settingsModal").hidden=true;testConnection(false);showToast("Settings saved on this device.");
 }
 async function loadSample(){
@@ -192,6 +264,6 @@ const dz=$("dropzone");
 ["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor="#a8d7c4";}));
 ["dragleave","drop"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.style.borderColor="";}));
 dz.addEventListener("drop",async e=>{const f=e.dataTransfer.files?.[0];if(!f)return;try{$("jsonInput").value=await f.text();parseBatch();}catch{showToast("Could not read that file.");}});
-(async()=>{await testConnection(false);})();
+(async()=>{await testConnection(false);renderSpend();})();
 
 if($("onlyMissing"))$("onlyMissing").addEventListener("change",renderBatch);

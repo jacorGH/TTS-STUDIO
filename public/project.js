@@ -7,9 +7,9 @@
    Uses settings(), headers(), dbGet(), dbPut(), dbDeletePrefix(), safeFilename(), showToast(), testConnection() and
    parseBatch() from app.js. */
 (function () {
-  const LANGS = ['en', 'es'];
-  const NAMES = { en: 'English', es: 'Español' };
-  const P = { url: '', root: '', L: {}, rows: [], running: false, stop: false, pace: 250, zipBytes: 150 * 1024 * 1024 };
+  const LANGS = ['en', 'es', 'it'];
+  const NAMES = { en: 'English', es: 'Español', it: 'Italiano' };
+  const P = { url: '', root: '', project: '', L: {}, rows: [], running: false, stop: false, pace: 250, zipBytes: 150 * 1024 * 1024 };
   const LS_URL = 'tts_index_url', LS_EXPORTED = 'tts_exported_ids', LS_SKIP = 'tts_skip_live', LS_REDO = 'tts_redo_ids', LS_LANGS = 'tts_langs';
   const el = (id) => document.getElementById(id);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -52,6 +52,14 @@
       joy: words('alegr\\w*|gozo\\w*|alab\\w*|gloria|hosanna|aleluya|bendit\\w*|resucit\\w*|vivo|viva|he visto al señor|maravillos\\w*|buena noticia|sanad\\w*'),
       awe: words('asombr\\w*|maravill\\w*|ángel\\w*|sant[oa]s?|nunca hemos visto|quién es este'),
       hush: words('susurr\\w*|en voz baja|secreto\\w*|no se lo digas|escucha\\w*')
+    },
+    it: {
+      anger: words('bestemmi\\w*|ipocriti|vipere|guai a|crocifigg\\w*|come osi|bugiard\\w*|maledett\\w*'),
+      fear: words('paura|timore|tem\\w*|terrorizzat\\w*|trem\\w*|pericol\\w*|nascond\\w*|arrest\\w*|presto|attento|attenti|aiuto'),
+      grief: words('piang\\w*|pianse|lacrim\\w*|lutto|dolore|trist\\w*|mort\\w*|morì|morire|tomba|sepolcro|sepolt\\w*|abbandonat\\w*|perdut\\w*'),
+      joy: words('gioi\\w*|allegr\\w*|lod\\w*|gloria|osanna|alleluia|benedett\\w*|risort\\w*|vivo|viva|meraviglios\\w*|buona notizia|guarit\\w*|evviva'),
+      awe: words('stupit\\w*|meravigli\\w*|angel\\w*|sant[oaie]|mai vist\\w*|chi è costui'),
+      hush: words('sussurr\\w*|sottovoce|segret\\w*|non dirlo|ascolta\\w*')
     }
   };
   const ORDER = ['anger', 'fear', 'grief', 'joy', 'awe', 'hush'];
@@ -125,14 +133,29 @@
     if (!g && !kind && !item.speaker && !found.length && !feel) return '';
     return parts.join('\n').slice(0, 3000);
   };
+  // Gemini wants a short style rather than a long direction. A role in voices.json can give one ("style"); then this
+  // line's feeling and its kind's style ("styles") go with it. Without one the server boils the direction down itself.
+  function ttsStyle(item, g, L) {
+    if (!g || !g.style) return '';
+    const feel = lineFeeling(item, localStorage.getItem('tts_expr') || 'lively').replace(/^This line:\s*/, '');
+    const kind = L.cast && L.cast.styles && item.kind && L.cast.styles[item.kind];
+    return [feel, g.style, kind].filter(Boolean).join(' ').slice(0, 600);
+  }
+  // The engine: Settings → Voice engine, else the project's voices.json ("provider"), else the server's default.
   window.ttsVoiceFor = function (item) {
     const L = P.L[langOf(item)] || P.L.en || {};
     const g = L.cast && L.cast.cast && (L.cast.cast[roleOf(item)] || L.cast.cast.N);
     const mult = Number(localStorage.getItem('tts_speed') || 1) || 1;
-    const out = {};
+    const out = { lang: langOf(item) };
     if (g && g.voice) out.openaiVoice = g.voice;
     const sp = ((g && g.speed) || 1) * mult;
     if (Math.abs(sp - 1) > 0.001) out.speed = Math.round(sp * 100) / 100;
+    const chosen = localStorage.getItem('tts_provider') || (L.cast && L.cast.provider) || '';
+    if (chosen) out.provider = chosen;
+    const engine = chosen || (typeof SERVER_ENGINE === 'string' ? SERVER_ENGINE : '');
+    if (g && g.voices && g.voices[engine]) out.providerVoice = g.voices[engine];
+    const style = ttsStyle(item, g, L);
+    if (style) out.style = style;
     return out;
   };
 
@@ -154,6 +177,7 @@
     P.url = url; P.L = {}; P.rows = []; live.clear();
     // the game's root is two folders above dub/<lang>/index.json
     P.root = new URL('../../', url).href;
+    P.project = (new URL(P.root).pathname.split('/').filter(Boolean).pop() || 'the-way').replace(/[^a-zA-Z0-9._-]+/g, '-');
     await loadServerCast();
     const notes = [];
     for (const lang of LANGS) {
@@ -182,8 +206,9 @@
           batches.push({ file: name, title: (lang === 'es' ? 'Escritura' : 'Scripture') + (ver ? ' (' + ver + ')' : '') });
         }
       }
+      if (idx.project) P.project = String(idx.project).replace(/[^a-zA-Z0-9._-]+/g, '-');
       P.L[lang] = { base, idx, cast, names, re: guideRegex(names), batches, cache: new Map() };
-      notes.push(NAMES[lang] + ': ' + batches.length + ' batches' + (cast ? '' : ', no voices.json') + (Object.keys(names).length ? ', ' + Object.keys(names).length + ' names' : ''));
+      notes.push(NAMES[lang] + ': ' + batches.length + ' batches' + (cast ? (cast.provider ? ', engine ' + cast.provider : '') : ', no voices.json') + (Object.keys(names).length ? ', ' + Object.keys(names).length + ' names' : ''));
     }
     if (!Object.keys(P.L).length) { el('projectStatus').textContent = 'No index found at that address.'; return; }
     // pair batches by file name
@@ -349,17 +374,20 @@
   async function speak(item) {
     for (let attempt = 0; attempt < 8; attempt++) {
       let response;
-      const instructions = window.ttsInstructions(item);
       try {
-        response = await fetch(settings().base + '/api/speech', { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ id: item.id, voice: item.voice, text: item.text }, window.ttsVoiceFor(item), instructions ? { instructions } : {})) });
+        response = await fetch(settings().base + '/api/speech', { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(speechBody(item)) });
       } catch (e) { el('projectProgress').textContent = 'Waiting for the server to wake… (' + (attempt + 1) + ')'; await wait(15000); continue; }
-      if (response.ok) return await response.blob();
+      if (response.ok) {
+        noteSpend(response);
+        const said = response.headers.get('X-TTS-Transcript');
+        return { blob: await response.blob(), transcript: said ? decodeURIComponent(said) : '' };
+      }
       const d = await response.json().catch(() => ({}));
       const msg = String(d.detail || d.error || '');
-      if (response.status === 429 || /rate limit/i.test(msg)) {
+      if (response.status === 429 || /rate limit|RESOURCE_EXHAUSTED/i.test(msg)) {
         const ms = retryAfter(msg) || 61000;
-        if (/per day|RPD/i.test(msg)) await countdown(ms + 30000, 'OpenAI’s daily limit is reached' + (/Limit (\d+)/.exec(msg) ? ' (' + /Limit (\d+)/.exec(msg)[1] + ' requests a day)' : '') + '.');
-        else { P.pace = Math.min(30000, Math.max(P.pace * 2, 5000)); await countdown(ms + 2000, 'OpenAI’s per-minute limit; slowing down.'); }
+        if (/per.?day|RPD/i.test(msg)) await countdown(ms + 30000, 'The voice service’s daily limit is reached' + (/Limit (\d+)/.exec(msg) ? ' (' + /Limit (\d+)/.exec(msg)[1] + ' requests a day)' : '') + '.');
+        else { P.pace = Math.min(30000, Math.max(P.pace * 2, 5000)); await countdown(ms + 2000, 'The voice service’s per-minute limit; slowing down.'); }
         continue;
       }
       if (response.status >= 500 && attempt < 5) { await wait(8000); continue; }
@@ -372,7 +400,7 @@
   // take lasts about as long as its text: with the pauses taken out, The Way's recordings run near these many characters
   // a second (measured on 1,450 of them). A take far faster than that is missing words, so it is recorded again, up
   // to three takes, and the longest is kept. Lines that still sound short are listed for you to listen to.
-  const CPS = { en: { N: 16.2, M: 19.1, F: 19.6, W: 17.9, S: 16.2 }, es: { N: 14.8, M: 16.6, F: 17.0, W: 16.3, S: 14.8 } };
+  const CPS = { en: { N: 16.2, M: 19.1, F: 19.6, W: 17.9, S: 16.2 }, es: { N: 14.8, M: 16.6, F: 17.0, W: 16.3, S: 14.8 }, it: { N: 14.8, M: 16.6, F: 17.0, W: 16.3, S: 14.8 } };
   const LS_CUT = 'tts_maybe_cut';
   async function speechSeconds(blob) {
     const buf = await blob.arrayBuffer();
@@ -397,18 +425,22 @@
     const base = ((CPS[lang] || CPS.en)[roleOf(item)] || 16) * mult;
     return { ok: text.length / sec <= base * 1.2, speech: sec };
   }
+  // OpenAI Realtime also says what it actually read; a take whose words differ from the line by more than one word in
+  // ten is recorded again too.
   async function speakComplete(item, lang, where) {
     let best = null;
     for (let take = 1; take <= 3; take++) {
-      const blob = await speak(item);
+      const { blob, transcript } = await speak(item);
       const c = await checkTake(blob, item, lang);
-      if (c.ok) { const cut = getSet(LS_CUT); if (cut.delete(keyOf(lang, item.id))) putSet(LS_CUT, cut); return blob; }
-      if (!best || c.speech > best.speech) best = { blob, speech: c.speech };
-      if (take < 3) { el('projectProgress').textContent = where + ': that take sounded cut short, recording it again (take ' + (take + 1) + ' of 3)'; await wait(P.pace); }
+      const match = transcript ? wordMatch(transcript, item.text) : 1;
+      if (c.ok && match >= 0.9) { const cut = getSet(LS_CUT); if (cut.delete(keyOf(lang, item.id))) putSet(LS_CUT, cut); return ensureMp3(blob); }
+      const rank = match * 1000 + c.speech;
+      if (!best || rank > best.rank) best = { blob, rank };
+      if (take < 3) { el('projectProgress').textContent = where + ': ' + (match < 0.9 ? 'that take changed some words' : 'that take sounded cut short') + ', recording it again (take ' + (take + 1) + ' of 3)'; await wait(P.pace); }
     }
     const cut = getSet(LS_CUT); cut.add(keyOf(lang, item.id)); putSet(LS_CUT, cut);
     showCutList();
-    return best.blob;
+    return ensureMp3(best.blob);
   }
   // the lines that still sounded short after three takes: listen, and re-record any that really are cut
   async function showCutList() {
@@ -416,7 +448,7 @@
     if (!box) { box = document.createElement('div'); box.id = 'cutList'; box.className = 'cut-list'; el('projectProgress').parentNode.after(box); }
     const keys = [...getSet(LS_CUT)];
     if (!keys.length) { box.innerHTML = ''; return; }
-    box.innerHTML = '<details><summary>' + keys.length + ' recording' + (keys.length > 1 ? 's' : '') + ' may still be cut short. Listen to check.</summary><ul></ul><button class="secondary-button" type="button" id="cutClear">Clear this list</button></details>';
+    box.innerHTML = '<details><summary>' + keys.length + ' recording' + (keys.length > 1 ? 's' : '') + ' may still be cut short or reworded. Listen to check.</summary><ul></ul><button class="secondary-button" type="button" id="cutClear">Clear this list</button></details>';
     const ul = box.querySelector('ul');
     for (const k of keys) {
       const li = document.createElement('li');
@@ -527,17 +559,7 @@
     const buf = await blob.arrayBuffer();
     const now = mp3Kbps(new Uint8Array(buf));
     if (now && now <= kbps) return blob;                       // already small enough
-    let ab;
-    try { ab = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(buf.slice(0)); }
-    catch (e) { const AC = window.AudioContext || window.webkitAudioContext; const ctx = new AC(); ab = await new Promise((r, j) => ctx.decodeAudioData(buf.slice(0), r, j)); if (ctx.close) ctx.close(); }
-    const n = ab.length, x = new Float32Array(n);
-    for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[i] / ab.numberOfChannels; }
-    const pcm = new Int16Array(n);
-    for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, x[i])); pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
-    const enc = new lamejs.Mp3Encoder(1, ab.sampleRate, kbps), parts = [];
-    for (let i = 0; i < n; i += 1152) { const o = enc.encodeBuffer(pcm.subarray(i, i + 1152)); if (o.length) parts.push(new Int8Array(o)); }
-    const end = enc.flush(); if (end.length) parts.push(new Int8Array(end));
-    const out = new Blob(parts, { type: 'audio/mpeg' });
+    const out = await encodeMp3(blob, kbps);   // in app.js
     return out.size > 0 && out.size < blob.size ? out : blob;
   }
 
@@ -579,7 +601,7 @@
     let part = 1, zip = new JSZip(), bytes = 0, keys = [], files = 0;
     const flush = async () => {
       if (!keys.length) return;
-      const name = 'the-way-audio-' + (rows.length === 1 ? rows[0].stem.replace(/[^a-zA-Z0-9._-]+/g, '-') + '-' : '') + stamp + (parts > 1 ? '-part' + part : '') + '.zip';
+      const name = (P.project || 'the-way') + '-audio-' + (rows.length === 1 ? rows[0].stem.replace(/[^a-zA-Z0-9._-]+/g, '-') + '-' : '') + stamp + (parts > 1 ? '-part' + part : '') + '.zip';
       el('projectProgress').textContent = 'Packing ' + name + ' (' + keys.length + ' recordings)…';
       const content = await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true });
       const url = URL.createObjectURL(content), a = document.createElement('a');
@@ -597,7 +619,7 @@
     }
     await flush();
     const langs = [...new Set(items.map((x) => x[0]))].map((l) => 'audio/' + l).join(' and ');
-    el('projectProgress').textContent = 'Exported ' + items.length + ' recordings (' + Math.round(total / 1048576) + ' MB) in ' + (files === 1 ? 'one ZIP' : files + ' ZIP parts') + ', with ' + langs + ' inside. Unzip into the game folder and push.';
+    el('projectProgress').textContent = 'Exported ' + items.length + ' recordings (' + Math.round(total / 1048576) + ' MB) in ' + (files === 1 ? 'one ZIP' : files + ' ZIP parts') + ', with ' + langs + ' inside. Unzip into the ' + (P.project === 'the-way' ? 'game' : P.project) + ' folder and push.';
     summarize();
   }
 
