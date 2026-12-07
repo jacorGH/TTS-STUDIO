@@ -66,6 +66,9 @@
         <div class="progress-meta"><span id="guideStatus">Voices and pronunciation load with the index.</span></div>
         <div class="redo-row"><label for="genSpeed" class="field-label" style="margin:0;align-self:center;flex:1">Recording speed</label>
           <select id="genSpeed"><option value="0.9">0.9× slower</option><option value="0.95">0.95×</option><option value="1" selected>1× as directed</option><option value="1.05">1.05×</option><option value="1.1">1.1× faster</option></select></div>
+        <div class="redo-row"><label for="genExpr" class="field-label" style="margin:0;align-self:center;flex:1">Expression</label>
+          <select id="genExpr"><option value="natural">Natural: the role’s direction only</option><option value="lively" selected>Lively: each line’s own feeling</option><option value="dramatic">Dramatic: bolder still</option></select></div>
+        <div class="redo-row"><label class="check-row" style="margin:0;flex:1"><input type="checkbox" id="redoAllFeeling"> Every line with a strong feeling, not just exclamations</label><button class="secondary-button" id="redoFeeling">Re-record</button></div>
         <div class="redo-row"><input id="redoWord" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" placeholder="A name to fix, e.g. Capernaum"><button class="secondary-button" id="redoButton">Re-record</button></div>
         <div class="action-row">
           <button class="primary-button grow" id="projectRun" disabled>Run all batches</button>
@@ -73,6 +76,7 @@
         </div>
         <div class="action-row export-row">
           <button class="secondary-button grow" id="projectExport" disabled>Export new (one ZIP)</button>
+          <button class="secondary-button" id="projectCheck" title="Ask the game which lines have no recording">Check the game</button>
         </div>
         <div class="progress-meta"><span id="projectProgress">Runs one line at a time and picks up where it left off.</span></div>
         <details class="fold" id="projectFold" open>

@@ -30,7 +30,82 @@
   }
   const roleOf = (item) => String((item && item.voice) || 'N').toUpperCase();
   const langOf = (item) => String((item && item.lang) || 'en').toLowerCase();
-  // Direction for one line: the role's direction, context for this kind of line and its speaker, and any names in it.
+  // ---------- the feeling of one line ----------
+  // The role's direction is the same for every line it speaks, so on its own an exclamation like "I have seen the Lord!"
+  // is read as evenly as a quiet aside. This reads each line for its feeling (its punctuation, and words of joy, grief,
+  // fear, anger, wonder or secrecy) and puts a short direction for that line first, where the voice weighs it most.
+  // A line in the game's files can also carry its own "direction", which is used instead.
+  const words = (list) => new RegExp('(?<!\\p{L})(?:' + list.replace(/\\w\*/g, '\\p{L}*') + ')(?!\\p{L})', 'iu');
+  const MOODS = {
+    en: {
+      anger: words('blasphem\\w*|hypocrites?|vipers?|woe to|crucify|away with|how dare|liars?|cursed?|stone (?:him|her)|be silent'),
+      fear: words('afraid|fear\\w*|terrif\\w*|trembl\\w*|danger\\w*|hide|hiding|arrest\\w*|flee|hurry|quickly|look out'),
+      grief: words('wept|weep\\w*|tears?|mourn\\w*|griev\\w*|sorrow\\w*|dead|died|dying|death|tomb|grave|buried|burial|forsaken|lost'),
+      joy: words('rejoic\\w*|joy\\w*|glad|praise\\w*|glory|hosanna|hallelujah|alleluia|blessed|risen|alive|seen the lord|wonderful|celebrat\\w*|good news|healed'),
+      awe: words('amaz\\w*|astonish\\w*|marvel\\w*|wonder\\w*|angels?|holy|never seen|who is this'),
+      hush: words('whisper\\w*|quietly|softly|secret\\w*|don[’\']t tell|listen')
+    },
+    es: {
+      anger: words('blasfem\\w*|hipócritas?|víboras?|ay de|crucifíca\\w*|fuera con|cómo te atreves|mentiros\\w*|maldit\\w*'),
+      fear: words('miedo|temor|teme\\w*|aterr\\w*|tembl\\w*|peligro\\w*|escond\\w*|arrest\\w*|deprisa|cuidado|socorro'),
+      grief: words('llor\\w*|lágrimas?|luto|duel\\w*|triste\\w*|muert\\w*|murió|morir|tumba|sepulcro|sepult\\w*|abandonad\\w*|perdid\\w*'),
+      joy: words('alegr\\w*|gozo\\w*|alab\\w*|gloria|hosanna|aleluya|bendit\\w*|resucit\\w*|vivo|viva|he visto al señor|maravillos\\w*|buena noticia|sanad\\w*'),
+      awe: words('asombr\\w*|maravill\\w*|ángel\\w*|sant[oa]s?|nunca hemos visto|quién es este'),
+      hush: words('susurr\\w*|en voz baja|secreto\\w*|no se lo digas|escucha\\w*')
+    }
+  };
+  const ORDER = ['anger', 'fear', 'grief', 'joy', 'awe', 'hush'];
+  const LOUD = {
+    anger: 'It is angry: a raised, hard voice with bite on the consonants; let the heat show.',
+    fear: 'It is urgent and frightened: quicker, tight and raised, breath short.',
+    grief: 'It is a cry of grief: raw, the voice catching and breaking a little.',
+    joy: 'It bursts with joy: bright, breathless and clearly louder and higher than calm speech, almost laughing.',
+    awe: 'It is full of amazement: wide-eyed, the pitch rising with wonder.',
+    hush: 'It is an urgent hushed exclamation: intense but kept low.',
+    none: 'It is an exclamation: give it real energy and lift, so the exclamation is heard, not just read.'
+  };
+  const SOFT = {
+    anger: 'There is an edge here: firmer, colder, words clipped.',
+    fear: 'There is fear under this line: hushed and tense, a little quicker.',
+    grief: 'The mood is heavy: slower and softer, letting the sorrow sit in the voice.',
+    joy: 'There is gladness in this line: let warmth and a smile into the voice.',
+    awe: 'There is quiet wonder here: hushed and marveling.',
+    hush: 'Say it hushed, close and low, as if not to be overheard.'
+  };
+  function lineFeeling(item, level) {
+    if (level === 'natural') return '';
+    if (item.direction) return 'This line: ' + String(item.direction).trim();
+    const text = String(item.text || ''), lang = langOf(item), M = MOODS[lang] || MOODS.en;
+    const kind = item.kind || '', role = roleOf(item);
+    const excl = (text.match(/!/g) || []).length, ask = /\?/.test(text), trails = /…|\.\.\.|—\s*["”’]?\s*$/.test(text);
+    const quietKind = kind === 'history' || kind === 'prompt' || kind === 'answer';
+    const moodIn = (t) => (quietKind ? null : ORDER.find((m) => M[m].test(t)) || null);
+    // an exclamation's feeling comes from the sentence that has it ("…at the burial… I have seen the Lord!" is joy)
+    const sentences = text.split(/(?<=[.!?…])\s+/);
+    const callOut = /^\s*[¡“"]?\p{Lu}[\p{L}’' ]{1,28}!/u.test(text) && sentences.length > 1;
+    const shouted = sentences.filter((x, i) => /!/.test(x) && !(callOut && i === 0));
+    const say = [];
+    if (role === 'S' || kind === 'scripture') {
+      if (excl) say.push('Give the exclamations in this passage their full force: a cry is a cry, not a recitation.');
+    } else if (excl && quietKind) {
+      say.push('Keep the telling calm, but let any quoted exclamation carry its force.');
+    } else if (excl) {
+      if (callOut) say.push('It opens by calling out to someone across a crowd: call that out loudly and warmly, then carry on in a speaking voice.');
+      if (shouted.length) {
+        say.push(LOUD[moodIn(shouted.join(' ')) || moodIn(text) || 'none']);
+        if (shouted.length > 1 || /[!?]{2,}|\?!|!\?/.test(text)) say.push('Go further than usual: this is one of the strongest moments.');
+      } else { const m = moodIn(sentences.slice(1).join(' ')); if (m) say.push(SOFT[m]); }
+    } else { const m = moodIn(text); if (m) say.push(SOFT[m]); }
+    if (ask && kind !== 'prompt' && role !== 'S') say.push('Where it asks a question, ask it for real: the pitch rises and you want the answer.');
+    if (trails) say.push('Let it trail off where the words break.');
+    if (!say.length) return '';
+    if (level === 'dramatic') say.push('Commit fully, like a stage actor: big contrasts in volume and pitch. Never flat.');
+    return 'This line: ' + say.join(' ');
+  }
+  window.ttsLineFeeling = lineFeeling;
+
+  // Direction for one line: what this line feels like first, then the role's direction, context for this kind of line
+  // and its speaker, and any names in it.
   window.ttsInstructions = function (item) {
     if (!item || !item.text) return '';
     const L = P.L[langOf(item)] || P.L.en || {};
@@ -38,6 +113,8 @@
     const g = L.cast && L.cast.cast && (L.cast.cast[tag] || L.cast.cast.N);
     const s = SERVER_CAST && (SERVER_CAST[tag] || SERVER_CAST.N);
     const parts = [];
+    const feel = lineFeeling(item, localStorage.getItem('tts_expr') || 'lively');
+    if (feel) parts.push(feel);
     const base = (g && g.instructions) || (s && s.instructions) || '';
     if (base) parts.push(base);
     const kind = L.cast && L.cast.kinds && item.kind && L.cast.kinds[item.kind];
@@ -45,7 +122,7 @@
     if (item.speaker) parts.push('Speaker: ' + item.speaker + '.');
     const found = L.re ? [...new Set((item.text.match(L.re) || []))] : [];
     if (found.length) parts.push('Pronunciation: say ' + found.map((n) => n + ' as ' + L.names[n]).join('; ') + '. Capitals mark the stressed syllable; say the names naturally, never spelled out.');
-    if (!g && !kind && !item.speaker && !found.length) return '';
+    if (!g && !kind && !item.speaker && !found.length && !feel) return '';
     return parts.join('\n').slice(0, 3000);
   };
   window.ttsVoiceFor = function (item) {
@@ -132,7 +209,8 @@
       try {
         const list = await lines(lang, part.file);
         let n = 0; for (const it of list) if ((await dbGet(keyOf(lang, it.id))) instanceof Blob) n++;
-        part.done = n; part.total = list.length;
+        const miss = getSet(LS_MISSING); let m = 0; for (const it of list) if (miss.has(keyOf(lang, it.id))) m++;
+        part.done = n; part.total = list.length; part.missing = m;
       } catch { /* leave as is */ }
     }
   }
@@ -155,7 +233,7 @@
       renderRow(row);
     });
   }
-  const complete = (row) => Object.keys(row.parts).filter(useLang).every((l) => row.parts[l].total && row.parts[l].done >= row.parts[l].total);
+  const complete = (row) => Object.keys(row.parts).filter(useLang).every((l) => row.parts[l].total && row.parts[l].done >= row.parts[l].total && !row.parts[l].missing);
   function applyFilter() {
     const q = (el('projectSearch') && el('projectSearch').value || '').trim().toLowerCase();
     const only = el('onlyIncomplete') && el('onlyIncomplete').checked;
@@ -176,7 +254,8 @@
       const p = row.parts[lang];
       const d = document.createElement('div'); d.className = 'project-lang' + (p.total && p.done >= p.total ? ' project-done' : '');
       d.innerHTML = '<span class="line-voice project-count"></span><div class="project-bar"><div></div></div>';
-      d.querySelector('.project-count').textContent = lang.toUpperCase() + ' ' + (p.done || 0) + ' / ' + (p.total || '…');
+      d.querySelector('.project-count').textContent = lang.toUpperCase() + ' ' + (p.done || 0) + ' / ' + (p.total || '…') + (p.missing ? ' · ' + p.missing + ' not in the game' : '');
+      if (p.missing) d.classList.remove('project-done');
       d.querySelector('.project-bar div').style.width = (p.total ? Math.round((p.done / p.total) * 100) : 0) + '%';
       lg.appendChild(d);
     });
@@ -203,6 +282,44 @@
       parseBatch();
       el('batchPanel').scrollIntoView({ behavior: 'smooth' });
     } catch (e) { showToast(e.message); }
+  }
+
+  // ---------- checking the game: which lines have no recording in its audio folder ----------
+  // A line can be recorded here and exported, yet never reach the game (a ZIP not pushed, a file moved). This asks the
+  // game's site for every line. Anything missing that is still on this device is put back into the next export;
+  // anything missing that isn't counts as not recorded, so Run all records it.
+  const LS_MISSING = 'tts_missing_live';
+  async function checkGame() {
+    if (!P.rows.length || P.running) return;
+    const btn = el('projectCheck'); btn.disabled = true;
+    const todo = [];
+    for (const row of P.rows) for (const lang of Object.keys(row.parts)) {
+      if (!useLang(lang)) continue;
+      try { for (const it of await lines(lang, row.parts[lang].file)) todo.push([lang, it.id]); } catch { /* skip */ }
+    }
+    const seen = new Set(), list = todo.filter(([l, id]) => { const k = keyOf(l, id); if (seen.has(k)) return false; seen.add(k); return true; });
+    const missing = new Set(); let n = 0;
+    live.clear();
+    const worker = async () => {
+      while (list.length) {
+        const [lang, id] = list.shift();
+        if (!(await isLive(lang, id))) missing.add(keyOf(lang, id));
+        if (++n % 25 === 0) el('projectProgress').textContent = 'Checking the game… ' + n + ' of ' + seen.size + ' lines' + (missing.size ? ', ' + missing.size + ' missing so far' : '');
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    putSet(LS_MISSING, missing);
+    const exported = getSet(LS_EXPORTED); let onDevice = 0;
+    for (const k of missing) { if ((await dbGet(k)) instanceof Blob) { onDevice++; exported.delete(k); } }
+    putSet(LS_EXPORTED, exported);
+    for (const row of P.rows) { await countRow(row); renderRow(row); }
+    summarize();
+    const toRecord = missing.size - onDevice;
+    el('projectProgress').textContent = missing.size
+      ? missing.size + ' line' + (missing.size > 1 ? 's are' : ' is') + ' not in the game. ' + (onDevice ? onDevice + ' ' + (onDevice > 1 ? 'are' : 'is') + ' recorded on this device: tap Export new and push the ZIP. ' : '') + (toRecord ? toRecord + ' need' + (toRecord > 1 ? '' : 's') + ' recording: turn on Only incomplete to find ' + (toRecord > 1 ? 'them' : 'it') + '.' : '')
+      : 'Every line has its recording in the game.';
+    if (toRecord) { el('onlyIncomplete').checked = true; localStorage.setItem('tts_only_incomplete', 'on'); applyFilter(); }
+    btn.disabled = false;
   }
 
   // ---------- generating ----------
@@ -310,8 +427,49 @@
     }
     el('cutClear').onclick = () => { putSet(LS_CUT, new Set()); showCutList(); };
   }
+  // ---------- keeping the screen on while recording ----------
+  // iPhone pauses a page once the screen locks or you switch apps, and the run stops with it. While recording or
+  // exporting, TTS Studio asks to keep the screen on (and asks again when you come back, since iPhone lets go of it
+  // whenever the page is hidden).
+  const Awake = { lock: null, want: 0, failed: '' };
+  async function grabAwake() {
+    if (Awake.lock || !Awake.want || document.visibilityState !== 'visible') return;
+    if (!('wakeLock' in navigator)) { Awake.failed = 'this browser can\u2019t'; return; }
+    try {
+      Awake.lock = await navigator.wakeLock.request('screen'); Awake.failed = '';
+      Awake.lock.addEventListener('release', () => { Awake.lock = null; awakeNote(); });
+    } catch (e) { Awake.failed = (e && e.message) || 'it was refused'; }
+  }
+  function awakeNote() {
+    let box = el('awakeNote');
+    if (!box) { box = document.createElement('div'); box.id = 'awakeNote'; box.className = 'awake-note'; el('projectProgress').parentNode.after(box); }
+    box.hidden = !Awake.want;
+    box.textContent = Awake.lock
+      ? 'The screen stays on while this runs. Keep TTS Studio in front: recording pauses if you switch apps, and carries on when you come back.'
+      : Awake.failed
+        ? 'Couldn\u2019t keep the screen on (' + Awake.failed + '). While recording, set Settings → Display & Brightness → Auto-Lock to Never, turn off Low Power Mode, and keep TTS Studio in front.'
+        : 'Recording pauses while TTS Studio is in the background, and the screen stays on again when you come back.';
+    box.classList.toggle('warn', !Awake.lock);
+  }
+  async function stayAwake(on) {
+    Awake.want = Math.max(0, Awake.want + (on ? 1 : -1));
+    if (Awake.want) await grabAwake();
+    else if (Awake.lock) { const l = Awake.lock; Awake.lock = null; try { await l.release(); } catch (e) { /* already gone */ } }
+    awakeNote();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !Awake.want) return;
+    grabAwake().then(awakeNote);
+    if (P.running) el('projectProgress').textContent = 'Welcome back: carrying on…';
+  });
+  window.ttsStayAwake = stayAwake;   // for checking it from the console
+  window.addEventListener('beforeunload', (e) => { if (P.running) { e.preventDefault(); e.returnValue = ''; } });
   async function runAll(only) {
     if (!P.rows.length || P.running) return;
+    stayAwake(true);   // asked straight away, while the tap still counts
+    try { await runAllInner(only); } finally { stayAwake(false); }
+  }
+  async function runAllInner(only) {
     const rows = Array.isArray(only) ? only : P.rows;
     if (!(await testConnection(false))) { showToast('Connect to your backend first (Settings).'); return; }
     P.running = true; P.stop = false; summarize();
@@ -332,6 +490,7 @@
             const blob = await speakComplete(item, lang, row.title + ' · ' + NAMES[lang] + ' · line ' + (i + 1));
             await dbPut(key, blob);
             const rd = getSet(LS_REDO); if (rd.delete(key)) putSet(LS_REDO, rd);
+            const ms = getSet(LS_MISSING); if (ms.delete(key)) { putSet(LS_MISSING, ms); if (part.missing) part.missing--; }
             part.done++; renderRow(row); summarize();
             await wait(P.pace);
           }
@@ -385,6 +544,10 @@
   // ---------- exporting: everything new in one ZIP, with audio/en/ and audio/es/ inside ----------
   // (split into parts only if it would pass P.zipBytes, which iPhone Safari may not have the memory to build)
   async function exportNew(only) {
+    stayAwake(true);
+    try { await exportNewInner(only); } finally { stayAwake(false); }
+  }
+  async function exportNewInner(only) {
     if (!window.JSZip) { showToast('ZIP library did not load. Check your connection.'); return; }
     const rows = Array.isArray(only) ? only : P.rows;
     const done = getSet(LS_EXPORTED);
@@ -424,6 +587,7 @@
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       keys.forEach((k) => done.add(k)); putSet(LS_EXPORTED, done);
+      { const ms = getSet(LS_MISSING); keys.forEach((k) => ms.delete(k)); putSet(LS_MISSING, ms); }
       files++; part++; zip = new JSZip(); bytes = 0; keys = [];
       await wait(1500);
     };
@@ -465,6 +629,22 @@
     summarize();
     showToast(keys.length + ' line' + (keys.length > 1 ? 's' : '') + ' queued to re-record.');
   }
+  // Lines that now get their own direction (exclamations, and lines with a strong mood): re-record them to hear it
+  async function redoFeeling() {
+    if (!P.rows.length) { showToast('Load the index first.'); return; }
+    const strong = el('redoAllFeeling') && el('redoAllFeeling').checked;
+    const keys = [];
+    for (const row of P.rows) for (const lang of Object.keys(row.parts).filter(useLang)) for (const it of await lines(lang, row.parts[lang].file)) {
+      const f = lineFeeling(it, 'lively');
+      if (f && (strong || /!/.test(it.text))) keys.push(keyOf(lang, it.id));
+    }
+    if (!keys.length) { showToast('No lines to re-record.'); return; }
+    if (!confirm('Re-record ' + keys.length + ' line' + (keys.length > 1 ? 's' : '') + (strong ? ' with a strong feeling' : ' with an exclamation') + '? Their recordings on this device are cleared and made again on the next run, even if already published.')) return;
+    await forget(keys);
+    for (const row of P.rows) { await countRow(row); renderRow(row); }
+    summarize();
+    showToast(keys.length + ' lines queued to re-record. Tap Run all.');
+  }
   function resetExported() {
     if (!confirm('Forget which recordings were already exported? The next export will include everything recorded on this device.')) return;
     localStorage.removeItem(LS_EXPORTED); showToast('Export history cleared.');
@@ -480,6 +660,11 @@
     el('shrinkOn').addEventListener('change', () => localStorage.setItem('tts_shrink', el('shrinkOn').checked ? 'on' : 'off'));
     el('shrinkKbps').addEventListener('change', () => localStorage.setItem('tts_shrink_kbps', el('shrinkKbps').value));
   }
+  if (el('genExpr')) {
+    el('genExpr').value = localStorage.getItem('tts_expr') || 'lively';
+    el('genExpr').addEventListener('change', () => localStorage.setItem('tts_expr', el('genExpr').value));
+  }
+  if (el('redoFeeling')) el('redoFeeling').addEventListener('click', redoFeeling);
   el('genSpeed').value = localStorage.getItem('tts_speed') || '1';
   el('genSpeed').addEventListener('change', () => localStorage.setItem('tts_speed', el('genSpeed').value));
   LANGS.forEach((lang) => {
@@ -493,6 +678,7 @@
   if (el('onlyIncomplete')) { el('onlyIncomplete').checked = localStorage.getItem('tts_only_incomplete') === 'on'; el('onlyIncomplete').addEventListener('change', () => { localStorage.setItem('tts_only_incomplete', el('onlyIncomplete').checked ? 'on' : 'off'); applyFilter(); }); }
   el('projectStop').addEventListener('click', () => { P.stop = true; el('projectStop').disabled = true; el('projectProgress').textContent = 'Stopping after this line…'; });
   el('projectExport').addEventListener('click', () => exportNew());
+  if (el('projectCheck')) el('projectCheck').addEventListener('click', checkGame);
   el('projectReset').addEventListener('click', resetExported);
   el('redoButton').addEventListener('click', redoName);
   if (el('indexUrl').value) loadIndex();
