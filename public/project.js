@@ -226,7 +226,7 @@
     renderList();
     el('projectStatus').textContent = 'Counting what is already recorded…';
     for (const row of P.rows) { await countRow(row); renderRow(row); }
-    summarize();
+    summarize(); showCutList();
     showToast(P.rows.length + ' batches loaded');
   }
   async function countRow(row) {
@@ -445,22 +445,72 @@
     showCutList();
     return ensureMp3(best.blob);
   }
-  // the lines that still sounded short after three takes: listen, and re-record any that really are cut
+  // The lines that still sounded short (or reworded) after three takes. Each shows its text and batch, with
+  // Play, Fine (take it off the list) and Redo (record just that line again now); or re-record them all at once.
+  async function findLines(keys) {
+    const want = new Set(keys), out = new Map();
+    for (const row of P.rows) for (const lang of Object.keys(row.parts)) {
+      let list; try { list = await lines(lang, row.parts[lang].file); } catch { continue; }
+      for (const it of list) { const k = keyOf(lang, it.id); if (want.has(k) && !out.has(k)) out.set(k, { item: it, row, lang }); }
+    }
+    return out;
+  }
+  function dropCut(keys) { const cut = getSet(LS_CUT); keys.forEach((k) => cut.delete(k)); putSet(LS_CUT, cut); }
   async function showCutList() {
     let box = el('cutList');
     if (!box) { box = document.createElement('div'); box.id = 'cutList'; box.className = 'cut-list'; el('projectProgress').parentNode.after(box); }
     const keys = [...getSet(LS_CUT)];
     if (!keys.length) { box.innerHTML = ''; return; }
-    box.innerHTML = '<details><summary>' + keys.length + ' recording' + (keys.length > 1 ? 's' : '') + ' may still be cut short or reworded. Listen to check.</summary><ul></ul><button class="secondary-button" type="button" id="cutClear">Clear this list</button></details>';
+    const wasOpen = !!box.querySelector('details[open]');
+    const found = P.rows.length ? await findLines(keys) : new Map();
+    box.innerHTML = '<details' + (wasOpen ? ' open' : '') + '><summary>' + keys.length + ' recording' + (keys.length > 1 ? 's' : '') + ' may still be cut short or reworded. Listen to check.</summary>' +
+      '<p class="cut-help">Play each one. <b>Fine</b> takes it off the list; <b>Redo</b> records just that line again with the engine in Settings. ' +
+      'Google Chirp lines were flagged by a timing check made for OpenAI, so they are usually fine.</p><ul></ul>' +
+      '<div class="cut-actions"><button class="primary-button" type="button" id="cutRedoAll">Re-record all ' + keys.length + '</button>' +
+      '<button class="secondary-button" type="button" id="cutClear">They all sound fine</button></div></details>';
     const ul = box.querySelector('ul');
     for (const k of keys) {
+      const f = found.get(k);
       const li = document.createElement('li');
-      li.textContent = k + ' ';
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'secondary-button'; b.textContent = 'Play';
-      b.onclick = async () => { const blob = await dbGet(k); if (blob instanceof Blob) { const a = new Audio(URL.createObjectURL(blob)); a.play(); } else showToast('Not on this device anymore.'); };
-      li.appendChild(b); ul.appendChild(li);
+      const txt = document.createElement('div'); txt.className = 'cut-text';
+      txt.innerHTML = '<span></span><small></small>';
+      txt.firstChild.textContent = f ? f.item.text : k;
+      txt.lastChild.textContent = f ? f.row.title + ' · ' + NAMES[f.lang] : (P.rows.length ? 'No longer in the project' : 'Load the index to see this line');
+      const btns = document.createElement('div'); btns.className = 'cut-btns';
+      const mk = (label, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = cls || 'secondary-button'; b.textContent = label; b.onclick = fn; btns.appendChild(b); return b; };
+      mk('▶', async () => { const blob = await dbGet(k); if (blob instanceof Blob) new Audio(URL.createObjectURL(blob)).play(); else showToast('Not on this device anymore.'); });
+      mk('Fine', () => { dropCut([k]); showCutList(); });
+      if (f) mk('Redo', async (ev) => {
+        if (P.running) { showToast('Wait for the current run to finish (or Stop it).'); return; }
+        const b = ev.currentTarget; b.disabled = true; b.textContent = '…';
+        stayAwake(true);
+        try {
+          if (!(await testConnection(false))) { showToast('Connect to your backend first (Settings).'); return; }
+          await forget([k]);
+          const blob = await speakComplete(f.item, f.lang, f.row.title);
+          await dbPut(k, blob);
+          const rd = getSet(LS_REDO); if (rd.delete(k)) putSet(LS_REDO, rd);
+          await countRow(f.row); renderRow(f.row); summarize();
+          new Audio(URL.createObjectURL(blob)).play().catch(() => {});
+          showToast(getSet(LS_CUT).has(k) ? 'Re-recorded, but it still sounds short. Listen to it.' : 'Re-recorded. It will be in the next export.');
+        } catch (e) { showToast(e.message); }
+        finally { stayAwake(false); showCutList(); }
+      }, 'primary-button');
+      li.appendChild(txt); li.appendChild(btns); ul.appendChild(li);
     }
     el('cutClear').onclick = () => { putSet(LS_CUT, new Set()); showCutList(); };
+    el('cutRedoAll').onclick = async () => {
+      if (P.running) { showToast('A run is already going.'); return; }
+      const ks = [...getSet(LS_CUT)], f = await findLines(ks), have = ks.filter((x) => f.has(x));
+      if (!have.length) { showToast('Load the index first.'); return; }
+      if (!confirm('Re-record these ' + have.length + ' line' + (have.length > 1 ? 's' : '') + ' now? Each is recorded again with the engine in Settings and included in the next export.')) return;
+      await forget(have);
+      const rows = [...new Set(have.map((x) => f.get(x).row))];
+      for (const row of rows) { await countRow(row); renderRow(row); }
+      summarize();
+      await runAll(rows);
+      showCutList();
+    };
   }
   // ---------- keeping the screen on while recording ----------
   // iPhone pauses a page once the screen locks or you switch apps, and the run stops with it. While recording or

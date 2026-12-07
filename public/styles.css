@@ -69,7 +69,11 @@ details.fold>summary{cursor:pointer;padding:10px 2px;font-weight:600;list-style-
 .cut-list{margin-top:10px;font-size:14px}
 .cut-list summary{cursor:pointer;color:#b45309;font-weight:600}
 .cut-list ul{list-style:none;padding:0;margin:8px 0}
-.cut-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid rgba(127,127,127,.2);font-family:ui-monospace,monospace;font-size:13px}
+.cut-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid rgba(127,127,127,.2);font-size:14px}
+.cut-text{flex:1;min-width:0}.cut-text span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.cut-text small{display:block;color:var(--muted,#8b97a8);font-size:12px;margin-top:2px}
+.cut-btns{display:flex;gap:6px;flex-shrink:0}.cut-btns button{padding:8px 10px;min-width:0;font-size:13px}
+.cut-help{color:var(--muted,#8b97a8);font-size:13px;margin:6px 0}
+.cut-actions{display:flex;gap:8px;flex-wrap:wrap}.cut-actions button{flex:1}
 
 .awake-note{margin:8px 0 0;padding:8px 10px;border-radius:10px;font-size:13px;line-height:1.4;background:rgba(80,160,110,.12);color:inherit}
 .awake-note.warn{background:rgba(220,150,40,.15)}
