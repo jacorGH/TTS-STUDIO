@@ -174,12 +174,19 @@ Pronunciation notes are used by the OpenAI engines only.
 
 ## LuxVox
 
-LuxVox ships its own `dub/es/` and `dub/it/` folders (made by `tools/make-dub.mjs` in the LuxVox repo). Paste
-`https://YOU.github.io/luxvox/dub/es/index.json` into **Dub index address**: the Spanish reading texts, the Practice
-words and phrases, and the Italian Practice phrases load as batches. LuxVox's `voices.json` asks for the free `google`
-engine; choose another in Settings if you prefer. Export, unzip into the LuxVox folder (recordings go in `audio/es/`
-and `audio/it/`) and push. LuxVox finds each recording by its text and uses the phone's voice for anything not
-recorded. The whole library is about 24,000 characters (roughly 27 minutes of audio).
+LuxVox ships its own `dub/es/`, `dub/it/` and `dub/en/` folders (made by `tools/make-dub.mjs` in the LuxVox repo).
+Paste `https://YOU.github.io/luxvox/dub/es/index.json` into **Dub index address**: the reading texts, the Practice
+words and phrases, and the English side for Spanish speakers load as batches. LuxVox's `voices.json` asks for the free
+`google` engine; choose another in Settings if you prefer. Export, unzip into the LuxVox folder (recordings go in
+`audio/es/`, `audio/it/` and `audio/en/`) and push. LuxVox finds each recording by its text and uses the phone's voice
+for anything not recorded.
+
+**Silent clips.** Given a word of one to three letters (`y`, `a`, `no`), Chirp sometimes returns only a breath or
+nothing. Such words are now sent the way Chirp reads clearly (`No.`, and Spanish `y` as `I.`, the same sound), and
+every take is checked for a voice: sound with a pitch, as opposed to a breath or silence. A take without one is
+recorded again with another spelling (`No…`, `«no».`), up to three takes, and listed if it still has none.
+**Check for silent clips** listens to everything already recorded (on this device, or on the site) and lists the
+silent ones with Play, Fine and Redo.
 
 ## JSON format
 

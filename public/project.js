@@ -426,24 +426,141 @@
     const base = ((CPS[lang] || CPS.en)[roleOf(item)] || 16) * mult;
     return { ok: text.length / sec <= base * 1.2, speech: sec };
   }
+  // ---------- is there a voice in it at all? ----------
+  // Given a word of one or two letters ("y", "a", "no"), Google's Chirp voices sometimes return only a breath, or
+  // nothing at all. Every take is now listened to: voiced sound is loud enough (above -38 dB) and has a pitch, a
+  // waveform that repeats 70 to 400 times a second, the way a vowel does; a breath or hiss doesn't repeat. A take
+  // with almost no voiced sound, or far too little for its text, is recorded again.
+  async function decodeTake(blob) {
+    const buf = await blob.arrayBuffer();
+    try { return await new OfflineAudioContext(1, 1, 24000).decodeAudioData(buf.slice(0)); }
+    catch (e) { const AC = window.AudioContext || window.webkitAudioContext; const ctx = new AC(); try { return await new Promise((r, j) => { const q = ctx.decodeAudioData(buf.slice(0), r, j); if (q && q.catch) q.catch(j); }); } finally { if (ctx.close) ctx.close(); } }
+  }
+  async function voiceIn(blob) {
+    const ab = await decodeTake(blob);
+    return Object.assign({ seconds: ab.duration }, voiceStats(ab.getChannelData(0), ab.sampleRate));
+  }
+  function voiceStats(d, sr) {
+    // work at about 8,000 samples a second, in 30 ms frames: plenty for finding a pitch, and quick on a phone
+    const step = Math.max(1, Math.round(sr / 8000)), rate = sr / step, n = Math.floor(d.length / step);
+    const x = new Float32Array(n);
+    let peak = 0;
+    for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < step; k++) s += d[i * step + k]; x[i] = s / step; }
+    for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
+    const win = Math.round(rate * 0.03), lo = Math.floor(rate / 400), hi = Math.ceil(rate / 70), thr = Math.pow(10, -38 / 20);
+    let loud = 0, voiced = 0;
+    for (let i = 0; i + win + hi <= n; i += win) {
+      let e0 = 0; for (let k = i; k < i + win; k++) e0 += x[k] * x[k];
+      if (Math.sqrt(e0 / win) < thr) continue;
+      loud++;
+      let best = 0;
+      for (let lag = lo; lag <= hi; lag++) {
+        let c = 0, e1 = 0;
+        for (let k = i; k < i + win; k++) { c += x[k] * x[k + lag]; e1 += x[k + lag] * x[k + lag]; }
+        const r = c / Math.sqrt(e0 * e1 + 1e-12);
+        if (r > best) best = r;
+      }
+      if (best > 0.5) voiced++;                  // repeats at a pitch: a voice, not a breath
+    }
+    return { loud: loud * 0.03, voiced: voiced * 0.03, peak };
+  }
+  window.ttsVoiceStats = voiceStats;              // for testing
+  // How much voiced sound a line needs at the least: a short word about a tenth of a second; longer lines about one
+  // second for every 45 letters (real speech has two or three times that).
+  function voiceNeeded(text) {
+    const letters = (String(text).match(/\p{L}/gu) || []).length;
+    return Math.max(0.1, Math.min(letters / 45, 6));
+  }
+  async function voiceCheck(blob, text) {
+    let v; try { v = await voiceIn(blob); } catch (e) { return { ok: true, why: '', v: null }; }   // can't decode here: don't block
+    if (v.peak < 0.02 || v.loud < 0.06) return { ok: false, why: 'silent', v };
+    if (v.voiced < voiceNeeded(text)) return { ok: false, why: v.voiced < 0.1 ? 'breath' : 'short', v };
+    return { ok: true, why: '', v };
+  }
+  // A word of three letters or fewer is sent the way Chirp reads clearly: capitalized with a full stop ("No.").
+  // Spanish "y" goes as "i" (the same sound; "Y." alone could be read as the letter's name, "i griega"). Each retake
+  // tries another way of writing it. The recording keeps the word's own name, so LuxVox still finds it.
+  const SAY_AS = { es: { y: 'i' } };
+  function takeText(item, lang, take) {
+    const text = String(item.text || '').trim();
+    if (!/^\p{L}{1,3}$/u.test(text)) return text;
+    const w = (SAY_AS[lang] && SAY_AS[lang][text.toLowerCase()]) || text;
+    const cap = w.charAt(0).toUpperCase() + w.slice(1);
+    return [cap + '.', cap + '…', '«' + w + '».'][take - 1] || cap + '.';
+  }
+  const WHY = { silent: 'that take was silent', breath: 'that take was only a breath, no voice', short: 'that take had too little voice for its text' };
+  const LS_CUT_WHY = 'tts_cut_why';
+  function cutWhy(k, why) {
+    let m; try { m = JSON.parse(localStorage.getItem(LS_CUT_WHY) || '{}'); } catch { m = {}; }
+    if (why === undefined) return m[k] || '';
+    if (why) m[k] = why; else delete m[k];
+    localStorage.setItem(LS_CUT_WHY, JSON.stringify(m));
+  }
   // OpenAI Realtime also says what it actually read; a take whose words differ from the line by more than one word in
   // ten is recorded again too.
   async function speakComplete(item, lang, where) {
     let best = null;
+    const key = keyOf(lang, item.id);
     for (let take = 1; take <= 3; take++) {
-      const { blob, transcript, provider } = await speak(item);
+      const said = takeText(item, lang, take);
+      const { blob, transcript, provider } = await speak(said === item.text ? item : Object.assign({}, item, { text: said }));
       // Google's Chirp voices don't drop words (that was a gpt-4o-mini-tts habit) and speak faster than the timing
-      // below was measured on, so their takes aren't timed.
+      // below was measured on, so their takes aren't timed. Every take is checked for a voice, though.
+      const voice = await voiceCheck(blob, item.text);
       const c = provider === 'google' ? { ok: true, speech: 0 } : await checkTake(blob, item, lang);
-      const match = transcript ? wordMatch(transcript, item.text) : 1;
-      if (c.ok && match >= 0.9) { const cut = getSet(LS_CUT); if (cut.delete(keyOf(lang, item.id))) putSet(LS_CUT, cut); return ensureMp3(blob); }
-      const rank = match * 1000 + c.speech;
-      if (!best || rank > best.rank) best = { blob, rank };
-      if (take < 3) { el('projectProgress').textContent = where + ': ' + (match < 0.9 ? 'that take changed some words' : 'that take sounded cut short') + ', recording it again (take ' + (take + 1) + ' of 3)'; await wait(P.pace); }
+      const match = transcript ? wordMatch(transcript, said) : 1;
+      if (voice.ok && c.ok && match >= 0.9) { const cut = getSet(LS_CUT); if (cut.delete(key)) putSet(LS_CUT, cut); cutWhy(key, ''); return ensureMp3(blob); }
+      const rank = (voice.ok ? 1e6 : (voice.v ? voice.v.voiced * 1e5 : 0)) + match * 1000 + c.speech;
+      if (!best || rank > best.rank) best = { blob, rank, why: voice.ok ? (match < 0.9 ? 'reworded' : 'short') : voice.why };
+      if (take < 3) { el('projectProgress').textContent = where + ': ' + (!voice.ok ? WHY[voice.why] : match < 0.9 ? 'that take changed some words' : 'that take sounded cut short') + ', recording it again (take ' + (take + 1) + ' of 3)'; await wait(P.pace); }
     }
-    const cut = getSet(LS_CUT); cut.add(keyOf(lang, item.id)); putSet(LS_CUT, cut);
+    const cut = getSet(LS_CUT); cut.add(key); putSet(LS_CUT, cut); cutWhy(key, best.why);
     showCutList();
     return ensureMp3(best.blob);
+  }
+
+  // ---------- checking what's already recorded ----------
+  // Listens to every recording (from this device, or from the site if it isn't here) and lists the ones that are
+  // silent or only a breath, with Play, Fine and Redo like any other flagged line.
+  async function checkVoices() {
+    if (!P.rows.length || P.running) { if (!P.rows.length) showToast('Load the index first.'); return; }
+    const btn = el('projectVoices'); btn.disabled = true;
+    stayAwake(true);
+    const todo = [], seen = new Set();
+    for (const row of P.rows) for (const lang of Object.keys(row.parts)) {
+      if (!useLang(lang)) continue;
+      try { for (const it of await lines(lang, row.parts[lang].file)) { const k = keyOf(lang, it.id); if (!seen.has(k)) { seen.add(k); todo.push([lang, it, k]); } } } catch { /* skip */ }
+    }
+    // short lines first: that's where the trouble is
+    todo.sort((a, b) => String(a[1].text).length - String(b[1].text).length);
+    const total = todo.length; let n = 0, bad = 0, none = 0;
+    const cut = getSet(LS_CUT);
+    const worker = async () => {
+      while (todo.length && !P.stopCheck) {
+        const [lang, it, k] = todo.shift();
+        let blob = await dbGet(k);
+        if (!(blob instanceof Blob)) {
+          try { const r = await fetch(P.root + 'audio/' + lang + '/' + safeFilename(it.id) + '.mp3', { cache: 'no-store' }); blob = r.ok ? await r.blob() : null; } catch { blob = null; }
+        }
+        if (!blob) none++;
+        else {
+          const c = await voiceCheck(blob, it.text);
+          if (!c.ok) { bad++; cut.add(k); cutWhy(k, c.why); }
+        }
+        if (++n % 10 === 0 || !todo.length) el('projectProgress').textContent = 'Listening to the recordings… ' + n + ' of ' + total + (bad ? ', ' + bad + ' with no clear voice so far' : '') + '. Tap the button again to stop.';
+      }
+    };
+    P.stopCheck = false; P.checking = true; btn.disabled = false; btn.textContent = 'Stop checking';
+    try { await Promise.all(Array.from({ length: 6 }, worker)); }
+    finally {
+      P.checking = false; btn.textContent = 'Check for silent clips'; stayAwake(false);
+      putSet(LS_CUT, cut);
+      el('projectProgress').textContent = (P.stopCheck ? 'Stopped after ' + n + ' of ' + total + '. ' : 'Listened to ' + (n - none) + ' recordings. ') +
+        (bad ? bad + ' ha' + (bad > 1 ? 've' : 's') + ' no clear voice: they are listed below to play and redo.' : 'Every one has a voice in it.') +
+        (none ? ' ' + none + ' aren\u2019t recorded yet.' : '');
+      await showCutList();
+      if (bad) { const d = el('cutList') && el('cutList').querySelector('details'); if (d) { d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }
+    }
   }
   // The lines that still sounded short (or reworded) after three takes. Each shows its text and batch, with
   // Play, Fine (take it off the list) and Redo (record just that line again now); or re-record them all at once.
@@ -463,9 +580,9 @@
     if (!keys.length) { box.innerHTML = ''; return; }
     const wasOpen = !!box.querySelector('details[open]');
     const found = P.rows.length ? await findLines(keys) : new Map();
-    box.innerHTML = '<details' + (wasOpen ? ' open' : '') + '><summary>' + keys.length + ' recording' + (keys.length > 1 ? 's' : '') + ' may still be cut short or reworded. Listen to check.</summary>' +
+    box.innerHTML = '<details' + (wasOpen ? ' open' : '') + '><summary>' + keys.length + ' recording' + (keys.length > 1 ? 's' : '') + ' may be silent, only a breath, cut short or reworded. Listen to check.</summary>' +
       '<p class="cut-help">Play each one. <b>Fine</b> takes it off the list; <b>Redo</b> records just that line again with the engine in Settings. ' +
-      'Google Chirp lines were flagged by a timing check made for OpenAI, so they are usually fine.</p><ul></ul>' +
+      'Short words are sent as “No.” or “I.” and checked for a voice, so a redo usually fixes them.</p><ul></ul>' +
       '<div class="cut-actions"><button class="primary-button" type="button" id="cutRedoAll">Re-record all ' + keys.length + '</button>' +
       '<button class="secondary-button" type="button" id="cutClear">They all sound fine</button></div></details>';
     const ul = box.querySelector('ul');
@@ -475,11 +592,16 @@
       const txt = document.createElement('div'); txt.className = 'cut-text';
       txt.innerHTML = '<span></span><small></small>';
       txt.firstChild.textContent = f ? f.item.text : k;
-      txt.lastChild.textContent = f ? f.row.title + ' · ' + NAMES[f.lang] : (P.rows.length ? 'No longer in the project' : 'Load the index to see this line');
+      const why = { silent: 'silent', breath: 'only a breath', short: 'little voice', reworded: 'reworded' }[cutWhy(k)];
+      txt.lastChild.textContent = (f ? f.row.title + ' · ' + NAMES[f.lang] : (P.rows.length ? 'No longer in the project' : 'Load the index to see this line')) + (why ? ' · ' + why : '');
       const btns = document.createElement('div'); btns.className = 'cut-btns';
       const mk = (label, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = cls || 'secondary-button'; b.textContent = label; b.onclick = fn; btns.appendChild(b); return b; };
-      mk('▶', async () => { const blob = await dbGet(k); if (blob instanceof Blob) new Audio(URL.createObjectURL(blob)).play(); else showToast('Not on this device anymore.'); });
-      mk('Fine', () => { dropCut([k]); showCutList(); });
+      mk('▶', async () => {
+        let blob = await dbGet(k);
+        if (!(blob instanceof Blob) && f) { try { const r = await fetch(P.root + 'audio/' + f.lang + '/' + safeFilename(f.item.id) + '.mp3', { cache: 'no-store' }); if (r.ok) blob = await r.blob(); } catch { /* offline */ } }
+        if (blob instanceof Blob) new Audio(URL.createObjectURL(blob)).play(); else showToast('Not on this device or the site.');
+      });
+      mk('Fine', () => { dropCut([k]); cutWhy(k, ''); showCutList(); });
       if (f) mk('Redo', async (ev) => {
         if (P.running) { showToast('Wait for the current run to finish (or Stop it).'); return; }
         const b = ev.currentTarget; b.disabled = true; b.textContent = '…';
@@ -498,7 +620,7 @@
       }, 'primary-button');
       li.appendChild(txt); li.appendChild(btns); ul.appendChild(li);
     }
-    el('cutClear').onclick = () => { putSet(LS_CUT, new Set()); showCutList(); };
+    el('cutClear').onclick = () => { putSet(LS_CUT, new Set()); localStorage.removeItem(LS_CUT_WHY); showCutList(); };
     el('cutRedoAll').onclick = async () => {
       if (P.running) { showToast('A run is already going.'); return; }
       const ks = [...getSet(LS_CUT)], f = await findLines(ks), have = ks.filter((x) => f.has(x));
@@ -754,6 +876,7 @@
   el('projectStop').addEventListener('click', () => { P.stop = true; el('projectStop').disabled = true; el('projectProgress').textContent = 'Stopping after this line…'; });
   el('projectExport').addEventListener('click', () => exportNew());
   if (el('projectCheck')) el('projectCheck').addEventListener('click', checkGame);
+  if (el('projectVoices')) el('projectVoices').addEventListener('click', () => { if (P.checking) P.stopCheck = true; else checkVoices(); });
   el('projectReset').addEventListener('click', resetExported);
   el('redoButton').addEventListener('click', redoName);
   if (el('indexUrl').value) loadIndex();
